@@ -177,14 +177,18 @@ class GameAudio:
     media_dir : 音频文件目录；sounds 为 None 时自动扫描该目录全部音频。
     music     : 循环背景乐文件名（不含扩展名），可选。
     frequency : 强制采样率；None 时按环境取 44100（模拟）/ 48000（真机）。
+    stream_music : True 时用 pygame.mixer.music 流式播放背景乐，避免启动时
+                   把整首曲子解码进内存（树莓派上这一项可能耗时数百毫秒）。
     """
 
     def __init__(self, media_dir, sounds=None, music=None, frequency=None,
-                 fade_in_ms=FADE_IN_MS, music_fade_in_ms=MUSIC_FADE_IN_MS):
+                 fade_in_ms=FADE_IN_MS, music_fade_in_ms=MUSIC_FADE_IN_MS,
+                 stream_music=False):
         self.media_dir = media_dir
         self.music_name = music
         self.sounds = {}
         self.music = None
+        self.music_streaming = False
         self.enabled = False
         self.backend = "silent"
         self.fade_in_ms = max(0, int(fade_in_ms))
@@ -198,8 +202,20 @@ class GameAudio:
         self.sounds = {name: sound for name in sounds
                        if (sound := self._load(name)) is not None}
         if music:
-            self.music = self._load(music)
-        self.enabled = bool(self.sounds or self.music)
+            if stream_music:
+                # 流式加载只解析文件头，解码推迟到播放时按需进行；
+                # 相比 mixer.Sound() 全量解码，能显著缩短启动等待。
+                path = self._path(music)
+                if path is not None:
+                    try:
+                        import pygame
+                        pygame.mixer.music.load(path)
+                        self.music_streaming = True
+                    except Exception:
+                        self.music_streaming = False
+            if not self.music_streaming:
+                self.music = self._load(music)
+        self.enabled = bool(self.sounds or self.music or self.music_streaming)
         self.backend = "system" if is_simulate() else "alsa"
 
     def _path(self, name):
@@ -238,7 +254,19 @@ class GameAudio:
                 pass
 
     def start_music(self):
-        if not self.enabled or self.music is None:
+        if not self.enabled:
+            return
+        if self.music_streaming:
+            try:
+                import pygame
+                try:
+                    pygame.mixer.music.play(loops=-1, fade_ms=self.music_fade_in_ms)
+                except TypeError:
+                    pygame.mixer.music.play(loops=-1)
+            except Exception:
+                pass
+            return
+        if self.music is None:
             return
         try:
             self.music.play(loops=-1, fadein=self.music_fade_in_ms)
@@ -251,6 +279,12 @@ class GameAudio:
             pass
 
     def stop_music(self):
+        if self.music_streaming:
+            try:
+                import pygame
+                pygame.mixer.music.stop()
+            except Exception:
+                pass
         for sound in list(self.sounds.values()) + ([self.music] if self.music else []):
             try:
                 sound.stop()
@@ -271,6 +305,8 @@ class GameAudio:
                     source.set_volume(0.0)
                 except Exception:
                     pass
+            if self.music_streaming:
+                pygame.mixer.music.fadeout(self.fade_in_ms)
             pygame.mixer.fadeout(FADE_IN_MS)
             time.sleep(FADE_IN_MS / 1000.0 + 0.02)
         except Exception:

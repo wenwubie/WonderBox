@@ -101,7 +101,7 @@ MONKEY_MUSIC = "gamemusic"
 def create_audio():
 	"""用通用音频层创建粘猴音源，设备差异由 common.audio 自动处理。"""
 	return audio_output.GameAudio(MEDIA_DIR, sounds=MONKEY_SOUNDS,
-								  music=MONKEY_MUSIC)
+								  music=MONKEY_MUSIC, stream_music=True)
 
 
 class StickMonkeyGame:
@@ -235,10 +235,12 @@ class StickyMonkeyDisplay:
 		self.record_time_font = self.load_font(max(7, round(14 * min(self.scale_x, self.scale_y))))
 		self.body_font = self.load_font(15)
 		self.small_font = self.load_font(12)
-		self.backgrounds = [self.load_image("background-sheet%d.png" % index)
-						for index in range(6)]
-		self.backgrounds = [pygame.transform.smoothscale(image, screen.get_size())
-						for image in self.backgrounds]
+		# 只加载实际会显示的两张背景（标题页 2 / 游戏内 0）。
+		# 原实现加载并缩放全部 6 张，其中 4 张从未用到，是启动阶段的主要开销。
+		self.backgrounds = {}
+		for index in (0, 2):
+			image = self.load_image("background-sheet%d.png" % index)
+			self.backgrounds[index] = pygame.transform.smoothscale(image, screen.get_size())
 		self.logo = self.load_image("gamelogo-sheet0.png")
 		self.platform_sheet = self.load_image("platform_1-sheet0.png")
 		self.platform_frames = [self.platform_sheet.subsurface(rect).copy() for rect in (
