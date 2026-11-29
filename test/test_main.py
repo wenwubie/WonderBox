@@ -162,23 +162,26 @@ class ShutdownTests(unittest.TestCase):
     def setUp(self):
         self.screen = pygame.Surface((240, 320))
         self.screen.fill((255, 255, 255))
+        preview = patch.object(main, "SHUTDOWN_NOTICE_PREVIEW_SECONDS", 0)
+        preview.start()
+        self.addCleanup(preview.stop)
 
-    def test_simulator_never_requests_system_shutdown(self):
+    def test_simulator_shows_notice_but_never_requests_system_shutdown(self):
         with patch.object(main.spi_lcd, "present") as present, \
                 patch.object(main.subprocess, "run") as run:
             self.assertEqual(main.request_shutdown(self.screen, True), (False, "模拟模式不会关机"))
-        present.assert_not_called()
+        present.assert_called_once_with(poll_events=False)
         run.assert_not_called()
-        self.assertEqual(self.screen.get_at((0, 0))[:3], (255, 255, 255))
+        self.assertEqual(self.screen.get_at((0, 0))[:3], main.NOTICE_BG)
 
-    def test_hardware_blacks_screen_before_shutdown(self):
+    def test_hardware_shows_notice_before_shutdown(self):
         steps = []
 
         def present(*, poll_events):
             self.assertFalse(poll_events)
-            self.assertEqual(self.screen.get_at((0, 0))[:3], (0, 0, 0))
-            self.assertEqual(self.screen.get_at((239, 319))[:3], (0, 0, 0))
-            steps.append("black")
+            self.assertEqual(self.screen.get_at((0, 0))[:3], main.NOTICE_BG)
+            self.assertNotEqual(self.screen.get_at((239, 319))[:3], (0, 0, 0))
+            steps.append("notice")
             return True
 
         def run(command, **kwargs):
@@ -190,9 +193,9 @@ class ShutdownTests(unittest.TestCase):
         with patch.object(main.spi_lcd, "present", side_effect=present), \
                 patch.object(main.subprocess, "run", side_effect=run):
             self.assertEqual(main.request_shutdown(self.screen, False), (True, ""))
-        self.assertEqual(steps, ["black", "shutdown"])
+        self.assertEqual(steps, ["notice", "shutdown"])
 
-    def test_shutdown_flushes_black_pixels_to_framebuffer(self):
+    def test_shutdown_flushes_notice_pixels_to_framebuffer(self):
         pygame.display.init()
         pygame.display.set_mode((1, 1))
         self.addCleanup(pygame.display.quit)
@@ -203,7 +206,8 @@ class ShutdownTests(unittest.TestCase):
                 with open(framebuffer, "rb") as output:
                     pixels = output.read()
                 self.assertEqual(len(pixels), 240 * 320 * 2)
-                self.assertEqual(set(pixels), {0})
+                # 提示画面而非全黑：framebuffer 里必须留有非 0 像素
+                self.assertTrue(any(pixels))
                 return Mock(returncode=0)
 
             with patch.multiple(main.spi_lcd, _pygame=pygame, _screen=self.screen, _simulate=False,
@@ -211,7 +215,7 @@ class ShutdownTests(unittest.TestCase):
                     patch.object(main.subprocess, "run", side_effect=run):
                 self.assertEqual(main.request_shutdown(self.screen, False), (True, ""))
 
-    def test_failed_black_screen_never_requests_shutdown(self):
+    def test_failed_notice_screen_never_requests_shutdown(self):
         with patch.object(main.spi_lcd, "present", side_effect=OSError("framebuffer unavailable")), \
                 patch.object(main.subprocess, "run") as run, patch("builtins.print"):
             self.assertEqual(main.request_shutdown(self.screen, False), (False, "关机失败"))
@@ -222,6 +226,28 @@ class ShutdownTests(unittest.TestCase):
                 patch.object(main.subprocess, "run", return_value=unittest.mock.Mock(returncode=1, stderr="denied")), \
                 patch("builtins.print"):
             self.assertEqual(main.request_shutdown(self.screen, False), (False, "关机失败"))
+
+    def test_notice_uses_requested_wording(self):
+        rendered = []
+
+        class FakeFont:
+            def render(self, value, antialias, color):
+                rendered.append(value)
+                return pygame.Surface((10, 10))
+
+        with patch.object(main, "_notice_font", return_value=FakeFont()):
+            main.draw_shutdown_notice(self.screen)
+        self.assertEqual(rendered, ["关机中...", "请等待关机完成再关闭电源"])
+        self.assertEqual(self.screen.get_at((0, 0))[:3], main.NOTICE_BG)
+
+    def test_notice_fits_both_orientations(self):
+        for size in ((240, 320), (320, 240)):
+            with self.subTest(size=size):
+                screen = pygame.Surface(size)
+                screen.fill((255, 255, 255))
+                main.draw_shutdown_notice(screen)
+                self.assertEqual(screen.get_at((0, 0))[:3], main.NOTICE_BG)
+                self.assertEqual(screen.get_at((size[0] - 1, size[1] - 1))[:3], main.NOTICE_BG)
 
 
 class LauncherAppTests(unittest.TestCase):
@@ -468,11 +494,13 @@ class LauncherAppTests(unittest.TestCase):
         actions = [["POWER"], ["K2"], ["K3"], ["EXIT"]]
         with patch.object(app, "poll_actions", side_effect=actions), \
                 patch.object(main.spi_lcd, "present", return_value=True), \
+                patch.object(main, "SHUTDOWN_NOTICE_PREVIEW_SECONDS", 0), \
                 patch.object(main.subprocess, "run") as run:
             app.run()
         run.assert_not_called()
         self.assertFalse(app.state.confirming_power)
         self.assertEqual(app.state.notice, "模拟模式不会关机")
+        self.assertEqual(app.screen.get_at((0, 0))[:3], main.NOTICE_BG)
 
     def test_failed_hardware_shutdown_returns_to_menu(self):
         app = main.LauncherApp()
@@ -488,7 +516,7 @@ class LauncherAppTests(unittest.TestCase):
         self.assertFalse(app.state.confirming_power)
         self.assertEqual(app.state.notice, "关机失败")
 
-    def test_hardware_gpio_confirmation_flushes_black_then_shuts_down(self):
+    def test_hardware_gpio_confirmation_shows_notice_then_shuts_down(self):
         now = [0.0]
         levels = {pin: 1 for pin in main.BUTTON_PINS.values()}
         gpio = SimpleNamespace(BCM=1, IN=2, PUD_UP=3, LOW=0, input=levels.__getitem__,
@@ -541,7 +569,8 @@ class LauncherAppTests(unittest.TestCase):
                 with open(framebuffer, "rb") as source:
                     pixels = source.read()
                 self.assertEqual(len(pixels), 240 * 320 * 2)
-                self.assertEqual(set(pixels), {0})
+                # 提示画面已刷入 framebuffer，而不是被清零成全黑
+                self.assertTrue(any(pixels))
                 return Mock(returncode=0)
 
             with patch.dict(os.environ, {"POKEMON_SIMULATE": "0", "SDL_AUDIODRIVER": "dummy"}), \

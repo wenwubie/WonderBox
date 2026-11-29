@@ -1,7 +1,6 @@
 """Wonder Box 奇趣宝盒的游戏入口。"""
 
 from dataclasses import dataclass
-import glob
 import importlib
 import math
 import os
@@ -675,37 +674,61 @@ def launch_game(game, simulate, portrait):
     return subprocess.run(command, cwd=ROOT_DIR, env=environment, check=False).returncode
 
 
-def blank_screen(screen):
-    """关机前把 SPI 屏彻底刷成全黑（三重保险）。
+SHUTDOWN_NOTICE_TITLE = "关机中..."
+SHUTDOWN_NOTICE_BODY = "请等待关机完成再关闭电源"
+SHUTDOWN_NOTICE_PREVIEW_SECONDS = 2.0  # 模拟模式预览停留（真机由系统关机接管）
+NOTICE_BG = (14, 38, 52)
+NOTICE_TITLE_COLOR = (255, 206, 93)
+NOTICE_BODY_COLOR = (238, 246, 242)
 
-    1. pygame 画布 fill 黑色并 present 刷一帧;
-    2. 绕过 pygame 直接把 /dev/fb1 清零(即使上面一步失败也生效);
-    3. fbtft 注册了 backlight 时写 fb blank, 直接熄灭背光。
+
+def _notice_font(size):
+    """用项目字体；显示层尚未初始化时回退到 pygame 默认字体。"""
+    try:
+        return spi_lcd.load_font(size)
+    except RuntimeError:
+        pygame.font.init()
+        return pygame.font.Font(None, size)
+
+
+def draw_shutdown_notice(screen):
+    """关机提示画面：不透明底 + 电源图标 + 两行居中文案，覆盖整个屏幕。"""
+    width, height = screen.get_size()
+    portrait = height > width
+    screen.fill(NOTICE_BG)
+    center_x, center_y = width // 2, height // 2
+    icon_y = center_y - (58 if portrait else 44)
+    pygame.draw.circle(screen, NOTICE_TITLE_COLOR, (center_x, icon_y), 14, 2)
+    pygame.draw.line(screen, NOTICE_TITLE_COLOR,
+                     (center_x, icon_y - 18), (center_x, icon_y - 6), 3)
+    title = _notice_font(21 if portrait else 19)
+    body = _notice_font(15 if portrait else 14)
+    for value, font, color, y in (
+            (SHUTDOWN_NOTICE_TITLE, title, NOTICE_TITLE_COLOR, center_y - 12),
+            (SHUTDOWN_NOTICE_BODY, body, NOTICE_BODY_COLOR, center_y + 20)):
+        image = font.render(value, True, color)
+        screen.blit(image, image.get_rect(center=(center_x, y)))
+
+
+def show_shutdown_notice(screen):
+    """把提示刷到屏幕并保持到系统关机完成，不再刷黑屏。
+
+    spi_lcd.present() 在真机上会把整帧 RGB565 写入 /dev/fb1，所以这里
+    不能像旧版那样再清零 framebuffer 或写 fb blank 熄灭背光，否则提示
+    会被覆盖、屏幕变黑。提示会一直留到系统真正关机后再断电。
     """
-    try:
-        screen.fill((0, 0, 0))
-        spi_lcd.present(poll_events=False)
-    except (RuntimeError, pygame.error):
-        pass
+    draw_shutdown_notice(screen)
+    spi_lcd.present(poll_events=False)
     time.sleep(0.2)  # 等 SPI 传输真正落到面板上再发关机命令
-    try:
-        with open(spi_lcd.FB_DEV, "wb") as f:
-            f.write(bytes(spi_lcd.FB_WIDTH * spi_lcd.FB_HEIGHT * 2))
-    except OSError:
-        pass
-    for path in glob.glob("/sys/class/graphics/fb*/blank"):
-        try:
-            with open(path, "w") as f:
-                f.write("4")  # FB_BLANK_POWERDOWN: 熄屏并关背光
-        except OSError:
-            pass
 
 
 def request_shutdown(screen, simulate):
-    if simulate:
-        return False, "模拟模式不会关机"
     try:
-        blank_screen(screen)  # 先把屏幕刷成全黑, 再发关机命令
+        show_shutdown_notice(screen)  # 先显示"关机中..."提示，取代原来的全黑屏
+        if simulate:
+            # 模拟模式不会真关机，停留一会方便在电脑上查看提示，之后回主界面
+            time.sleep(SHUTDOWN_NOTICE_PREVIEW_SECONDS)
+            return False, "模拟模式不会关机"
         command = ["shutdown", "-h", "now"]
         if not (hasattr(os, "geteuid") and os.geteuid() == 0):
             command = ["sudo", "-n"] + command
