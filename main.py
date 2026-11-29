@@ -54,10 +54,12 @@ GAMES = (
     Game("宠物乐园", "萌宠养成", "Virtual Pet/virtual_pet.py", "pet", (87, 158, 120)),
     Game("狼人杀", "主持人助手", "Werewolf/werewolf.py", "werewolf", (73, 110, 97)),
     Game("粘猴", "搭桥闯关", "Mini Games/Sticky Monkey/sticky_monkey.py", "monkey", (126, 177, 82)),
+    Game("交通赛车", "穿越车流", "Mini Games/Traffic Racer/traffic_racer.py", "car", (218, 96, 78)),
+    Game("空战", "空中射击", "Mini Games/Air Battle/air_battle.py", "plane", (78, 140, 196)),
 )
 
 GAME_CATEGORIES = (
-    GameCategory("小游戏", "1 款游戏", "Mini Games", "minigames", (126, 177, 82), (GAMES[-1],)),
+    GameCategory("小游戏", "3 款游戏", "Mini Games", "minigames", (126, 177, 82), GAMES[-3:]),
 )
 CATEGORIZED_PATHS = {game.path for category in GAME_CATEGORIES for game in category.games}
 DIRECT_GAMES = tuple(game for game in GAMES if game.path not in CATEGORIZED_PATHS)
@@ -430,6 +432,19 @@ class LauncherDisplay:
             pygame.draw.circle(self.screen, PAPER, (center[0] + 4, center[1] - 2), 2)
             pygame.draw.line(self.screen, (244, 181, 79), (center[0] - 9, center[1] + 8),
                              (center[0] + 10, center[1] + 8), 2)
+        elif game.icon == "car":
+            car = pygame.Rect(center[0] - 9, center[1] - 6, 18, 12)
+            pygame.draw.rect(self.screen, PAPER, car, border_radius=4)
+            pygame.draw.rect(self.screen, game.color, (center[0] - 5, center[1] - 4, 10, 6), border_radius=2)
+            for dx in (-6, 6):
+                for dy in (-7, 6):
+                    pygame.draw.circle(self.screen, INK, (center[0] + dx, center[1] + dy), 2)
+        elif game.icon == "plane":
+            x, y = center
+            pygame.draw.polygon(self.screen, PAPER, (
+                (x, y - 10), (x + 3, y - 2), (x + 11, y + 3), (x + 11, y + 6),
+                (x + 3, y + 4), (x + 2, y + 9), (x - 2, y + 9), (x - 3, y + 4),
+                (x - 11, y + 6), (x - 11, y + 3), (x - 3, y - 2)))
         elif game.icon == "minigames":
             for dx, dy, color in ((-5, -4, PAPER), (4, 3, (255, 213, 105))):
                 tile = pygame.Rect(center[0] + dx - 5, center[1] + dy - 5, 10, 10)
