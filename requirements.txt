@@ -1,0 +1,23 @@
+# Wonder Box 奇趣宝盒 - Python 依赖清单
+# 安装方式：双击 install_dependencies.bat，或手动运行：
+#   python -m pip install -r requirements.txt
+
+# 主程序与全部小游戏：窗口、绘图、事件、音效播放
+pygame>=2.5,<3
+
+# common/spi_lcd.py：树莓派 SPI 屏 RGB565 转换与显示校色 LUT 加速
+numpy>=1.24
+
+# Pokemon/get_pokemon_info.py、Pokemon/crawl_pokemon_platinum.py：网络抓取
+requests>=2.31
+beautifulsoup4>=4.12
+
+# tools/generate_assets.py：开发机生成语音（生成后由 ffmpeg 转 ogg）
+edge-tts>=6.1
+
+# Poetry Quest/build_corpus.py：繁简转换（import opencc）
+opencc-python-reimplemented>=0.1.7
+
+# 以下两项仅树莓派 / Linux 需要，Windows 下 pip 会按环境标记自动跳过
+RPi.GPIO; sys_platform == "linux" and (platform_machine == "armv7l" or platform_machine == "aarch64")
+evdev; sys_platform == "linux"
