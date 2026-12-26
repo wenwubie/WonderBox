@@ -52,6 +52,7 @@ GAMES = (
     Game("诗词大赛", "唐诗宋词", "Poetry Quest/poetry.py", "poetry", (186, 91, 73)),
     Game("宠物乐园", "萌宠养成", "Virtual Pet/virtual_pet.py", "pet", (87, 158, 120)),
     Game("狼人杀", "主持人助手", "Werewolf/werewolf.py", "werewolf", (73, 110, 97)),
+    Game("变声器", "实时变声", "Voice Changer/voice_changer.py", "voice", (96, 128, 190)),
     Game("粘猴", "搭桥闯关", "Mini Games/Sticky Monkey/sticky_monkey.py", "monkey", (126, 177, 82)),
     Game("交通赛车", "穿越车流", "Mini Games/Traffic Racer/traffic_racer.py", "car", (218, 96, 78)),
     Game("空战", "空中射击", "Mini Games/Air Battle/air_battle.py", "plane", (78, 140, 196)),
@@ -296,7 +297,10 @@ class LauncherDisplay:
         top, gap, margin = self.section_y + 20, 6, 10
         columns = 2 if self.portrait else 3
         width = (self.width - 2 * margin - (columns - 1) * gap) // columns
-        rows = (len(GAMES) + columns - 1) // columns
+        # 首页按实际可选项数（直达游戏 + 分类）排网格；分类页条目更少，
+        # 复用同一批 rect 即可，避免用 GAMES 总数把首页卡片压得过矮。
+        rows = (max(len(HOME_GAMES), max(len(c.games) for c in GAME_CATEGORIES))
+                + columns - 1) // columns
         height = (self.footer_top - top - 4 - (rows - 1) * gap) // rows  # 全部高度给游戏卡片
         self.game_rects = [pygame.Rect(margin + (index % columns) * (width + gap),
                           top + (index // columns) * (height + gap), width, height)
@@ -444,6 +448,19 @@ class LauncherDisplay:
                 (x, y - 10), (x + 3, y - 2), (x + 11, y + 3), (x + 11, y + 6),
                 (x + 3, y + 4), (x + 2, y + 9), (x - 2, y + 9), (x - 3, y + 4),
                 (x - 11, y + 6), (x - 11, y + 3), (x - 3, y - 2)))
+        elif game.icon == "voice":
+            x, y = center
+            # 麦克风胶囊 + 支架 + 两侧声波
+            pygame.draw.rect(self.screen, PAPER, (x - 4, y - 10, 8, 13), border_radius=4)
+            pygame.draw.arc(self.screen, PAPER, (x - 7, y - 5, 14, 14), 0, 3.14, 2)
+            pygame.draw.line(self.screen, PAPER, (x, y + 9), (x, y + 10), 2)
+            for radius in (7, 10):
+                pygame.draw.arc(self.screen, (255, 213, 105),
+                               (x + 5 - radius // 2, y - radius // 2, radius, radius),
+                               -0.9, 0.9, 1)
+                pygame.draw.arc(self.screen, (255, 213, 105),
+                               (x - 5 - radius // 2, y - radius // 2, radius, radius),
+                               2.24, 4.04, 1)
         elif game.icon == "minigames":
             for dx, dy, color in ((-5, -4, PAPER), (4, 3, (255, 213, 105))):
                 tile = pygame.Rect(center[0] + dx - 5, center[1] + dy - 5, 10, 10)

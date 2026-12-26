@@ -58,7 +58,7 @@ Pi Zero 2 W 上实时语音合成一句要几秒，所以**全部音效/语音�
 
 排查：在 Python 里 `tts.Speaker().status()` 可查看当前后端、模型路径、是否就绪。可选地，用 `python tools/generate_tts.py` 给当前题库批量预生成 ogg 以消除合成延迟（需开发机装 piper + ffmpeg；已存在自动跳过，`--force` 全部重生成）。
 
-## 十项功能
+## 功能列表
 
 ### 1. 宝可梦图鉴
 
@@ -129,6 +129,16 @@ Pi Zero 2 W 上实时语音合成一句要几秒，所以**全部音效/语音�
 敌机还原原版 `35-空战` 的 Sine 行为：从画面上方匀速俯冲而下，部分机型同时做轻微水平正弦摆动（周期 1~2 秒、幅度取原版 10~15 世界像素的 2 倍，便于 240 宽小屏看清），`enemy1` 机型原版没有 Sine、直线下落；敌机不会横向追逐玩家。生成位置随机，摆动只围绕该生成点浮动，子弹与撞机判定都用摆动后的实际 x 坐标。
 
 **最高分**：开始前的标题页按原版本身的显示方式，用 `loadingfont.png` 的 Spritefont2 黄色位图字体显示 `HIGH SCORE:xxx` / `LAST SCORE:xxx`（照搬原版文案、8×8 字符图集与 -28 / -24 字距，位置对应原版 y=1055 / 1120）；标题页只保留 logo、播放按钮与这两行分数，竖屏、横屏都不重叠。纪录落在 `Mini Games/Air Battle/best_score.json`（等价原版 WebStorage 的 `HighScore` 键）：每局结束更新 `LAST SCORE`，破纪录才更新 `HIGH SCORE`；文件缺失、损坏或不可写时按 0 处理且不影响游戏继续运行。
+
+### 13. 变声器
+
+实时把麦克风的声音变成另一种音色从喇叭输出：K1/K2 选音色（运行中也可实时换），K3 短按启动/停止，长按 K3 返回。共 10 种**能实际变换出来**的音色：原声、女声、萝莉、萌娃、花栗鼠、少年、大叔、恶魔、机器人、外星人。
+
+实现是 DSP 级变声（相位声码器做音高搬移且不变语速、倒谱谱包络搬移做共振峰、环形调制/失真做特效），**不是**神经语音克隆，Pi Zero 2 W 跑不动后者。只依赖项目已有的 numpy 与系统自带 `arecord`/`aplay`，无需新增 Python 包、模型或联网。录音显式走 `plughw:sndrpigooglevoi,0`（`default` 是 dmix 播放、不支持采集），播放走 `default` 与启动器共享设备；内部降到 16 kHz 处理以省算力，并带噪声门、输出增益上限与软限幅抑制啸叫。
+
+**评估结论**：可行；端到端约 45~50 ms 典型、60~80 ms 上限（设 `VOICE_LOW_LATENCY=1` 可压到约 30~40 ms），属"能察觉但不影响对话"，不是很高延时；主要风险是麦克风与喇叭孔同在外壳顶面导致的声学回授（啸叫），而非算力。完整的硬件基线、算力实测、延时分解、设备坑、音色参数表见 `Voice Changer/README.md`。
+
+**电脑模拟环境能真正出声**：无 I2S 声卡时默认用 `PygameSpeakerStream`——一段真实中文朗读 TTS（`Voice Changer/assets/demo_voice.ogg`，约 23 秒）当虚拟麦克风，经 DSP 变声后由 pygame 送电脑**扬声器发声**，按 K3 启动听到的是可辨识的人声变成萝莉/女声/大叔等音色（不是合成电子音），零新增依赖。模拟时在 `spi_lcd.init()` 前调 `common.audio.prepare()` 清掉 dummy 驱动并用 `pre_init` 预设 16 kHz，`Channel.queue()` 续播 + `blocks_needed()` 按墙钟追平速率避免断续；真机仍走 aplay、pygame 保持 dummy。想用真实麦克风：`pip install sounddevice` 后设 `VOICE_USE_MIC=1`；音源缺失才回退正弦伪语音，连 pygame 音频都不可用才降级到只驱动界面的 `DemoStream`。`python "Voice Changer/voice_changer.py" --self-test` 可在无音频硬件下自检 DSP。
 
 ## 树莓派配置
 
