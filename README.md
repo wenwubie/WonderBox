@@ -140,6 +140,12 @@ Pi Zero 2 W 上实时语音合成一句要几秒，所以**全部音效/语音�
 
 **电脑模拟环境能真正出声**：无 I2S 声卡时默认用 `PygameSpeakerStream`——一段真实中文朗读 TTS（`Voice Changer/assets/demo_voice.ogg`，约 23 秒）当虚拟麦克风，经 DSP 变声后由 pygame 送电脑**扬声器发声**，按 K3 启动听到的是可辨识的人声变成萝莉/女声/大叔等音色（不是合成电子音），零新增依赖。模拟时在 `spi_lcd.init()` 前调 `common.audio.prepare()` 清掉 dummy 驱动并用 `pre_init` 预设 16 kHz，`Channel.queue()` 续播 + `blocks_needed()` 按墙钟追平速率避免断续；真机仍走 aplay、pygame 保持 dummy。想用真实麦克风：`pip install sounddevice` 后设 `VOICE_USE_MIC=1`；音源缺失才回退正弦伪语音，连 pygame 音频都不可用才降级到只驱动界面的 `DemoStream`。`python "Voice Changer/voice_changer.py" --self-test` 可在无音频硬件下自检 DSP。
 
+### 14. 心理测验
+
+题库取自《越玩越成功：全世界成功者正在玩的 500 个心理测试》，按书中 10 个章节分成 10 个分类（自我认识、职场、情感、心理健康、金钱、魅力、社交、性格、能力、情绪），共 500 道测试。进入后先在分类菜单用 K1/K2 选择分类、K3 进入；菜单第一行是**出题顺序**设置，可按 K3 或点击在“顺序 / 随机”间切换，选择记在 `settings.json` 的 `psych_order` 键。
+
+答题时 K1 上一页、K2 下一页（当前题翻完自动进入下一题，最后一题最后一页再按 K2 出结束页），K3 显示答案；答案页 K1/K2 翻页，再单按 K3 即退出答案回到题目。**系列题**（多问 + 计分）与跳转型测题（选项带箭头、需按指引跳到对应题号）整题连在一起算一道题，卡片顶部会提示“记下每题答案 / 按箭头跳题”。只有按键音，不做语音播报。实现细节与题库生成方式见[心理测验说明](quiz/README.md)。
+
 ## 树莓派配置
 
 树莓派需要项目已有的 Pygame、RPi.GPIO、中文字体和 `/dev/fb1` 配置，按键使用 GPIO 5、23、24（K1 由 GPIO18 改为 GPIO5，避免与 I2S 音频 BCLK 冲突；对应物理引脚 29）。关机需要以 root 运行，或允许当前用户非交互执行 `sudo -n shutdown -h now`；权限不足时会显示关机失败。

@@ -46,6 +46,7 @@ GAMES = (
     Game("宝可梦图鉴", "图鉴探索", "Pokemon/pokemon.py", "pokemon", (224, 95, 78)),
     Game("头脑挑战", "双人答题", "Brain Challenge/brain_challenge.py", "brain", (66, 153, 139)),
     Game("脑筋急转弯", "趣味问答", "Riddles/Riddles.py", "riddle", (225, 165, 55)),
+    Game("心理测验", "心理测试", "quiz/psych_test.py", "psych", (139, 122, 196)),
     Game("骰子对决", "双人对战", "Quick Duel/quick_duel.py", "dice", (89, 143, 206)),
     Game("幸运转盘", "一起玩耍", "Lucky Wheel/lucky_wheel.py", "wheel", (230, 129, 95)),
     Game("星愿占卜屋", "星座占卜", "Magic/Magic.py", "magic", (172, 125, 176)),
@@ -387,6 +388,14 @@ class LauncherDisplay:
             pygame.draw.line(self.screen, PAPER, (center[0], center[1] - 8), (center[0], center[1] + 8), 2)
         elif game.icon == "riddle":
             self.centered("?", self.icon_font, PAPER, center)
+        elif game.icon == "psych":
+            # 头部轮廓 + 心里一颗小爱心
+            x, y = center
+            pygame.draw.circle(self.screen, PAPER, (x, y), 9, 2)
+            heart = (255, 213, 105)
+            pygame.draw.circle(self.screen, heart, (x - 3, y - 2), 3)
+            pygame.draw.circle(self.screen, heart, (x + 3, y - 2), 3)
+            pygame.draw.polygon(self.screen, heart, ((x - 6, y), (x + 6, y), (x, y + 7)))
         elif game.icon == "dice":
             die = pygame.Rect(center[0] - 8, center[1] - 8, 16, 16)
             pygame.draw.rect(self.screen, PAPER, die, border_radius=3)
