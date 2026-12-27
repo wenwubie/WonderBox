@@ -57,7 +57,9 @@ F_BODY = spi_lcd.load_font(14 if WIDTH <= 240 else 13)
 F_SMALL = spi_lcd.load_font(11 if WIDTH <= 240 else 11)
 F_HINT = spi_lcd.load_font(12 if WIDTH <= 240 else 11)
 
-BLOCKS_PER_FRAME = 2       # 每帧处理 2 个 4ms 音频块，UI 保持 ~30fps
+BLOCKS_PER_FRAME = 2       # 后端未实现 blocks_needed() 时的默认每帧块数；
+                           # 真机 AlsaPipeStream 与模拟 PygameSpeakerStream 均按墙钟给出块数，
+                           # 保证 30 fps UI 循环下音频仍以 1.0 倍实时速度采/放
 HINT_Y = HEIGHT - 14
 
 

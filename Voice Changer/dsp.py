@@ -14,6 +14,8 @@
 - 相位声码器用"插值式 bin 搬移"而非散射：连续无空洞、无需冲突处理，且
   syn_phase 状态逐帧累积，避免每帧重置相位导致的嘶哑金属声。
 """
+import math
+
 import numpy as np
 
 RATE = 16000
@@ -45,7 +47,11 @@ PRESETS = (
     {"name": "外星人", "desc": "颤动的异星音",     "semitones": 3,   "formant": 1.00, "fx": "ring",   "fx_hz": 28},
 )
 
-GATE_THRESHOLD = 0.004      # 输入 RMS 低于此值视为静音，切断啸叫环路
+# 噪声门只看语音带（120~3600 Hz）的 RMS，避开直流/低频漂移误开，
+# 因此门限可设得足够低，轻声说话也能出声；门关闭时切断啸叫环路。
+_GATE_HP_ALPHA = math.exp(-2.0 * math.pi * 120.0 / RATE)
+_GATE_LP_ALPHA = 1.0 - math.exp(-2.0 * math.pi * 3600.0 / RATE)
+GATE_THRESHOLD = 0.003
 GATE_ATTACK = 0.35          # 门增益上升系数（每块）
 GATE_RELEASE = 0.12         # 门增益下降系数（每块）
 OUTPUT_GAIN = 0.72          # 输出总增益上限，给回授留余量
@@ -66,6 +72,9 @@ class VoiceProcessor:
         self.analysis_phase = None
         self.synth_phase = np.zeros(BINS, dtype=np.float64)
         self.gate = 0.0
+        self.gate_hp_x = 0.0
+        self.gate_hp_y = 0.0
+        self.gate_lp_y = 0.0
         self.fx_phase = 0.0
         self.sample_index = 0
         self.level_in = 0.0
@@ -85,6 +94,9 @@ class VoiceProcessor:
         self.analysis_phase = None
         self.synth_phase = np.zeros(BINS, dtype=np.float64)
         self.gate = 0.0
+        self.gate_hp_x = 0.0
+        self.gate_hp_y = 0.0
+        self.gate_lp_y = 0.0
         self.fx_phase = 0.0
         self.sample_index = 0
         self.level_in = 0.0
@@ -148,7 +160,17 @@ class VoiceProcessor:
 
         rms_in = float(np.sqrt(np.mean(block * block)))
         self.level_in = 0.8 * self.level_in + 0.2 * rms_in
-        target = 1.0 if rms_in > GATE_THRESHOLD else 0.0
+        # 门控只统计语音带 RMS：120 Hz 高通 + 3600 Hz 低通，
+        # 直流偏置、风扇/低频漂移和高频嘶声都不会误开噪声门。
+        hp, lp, px, acc = self.gate_hp_y, self.gate_lp_y, self.gate_hp_x, 0.0
+        for x in block:
+            hp = _GATE_HP_ALPHA * (hp + x - px)
+            px = x
+            lp = _GATE_LP_ALPHA * hp + (1.0 - _GATE_LP_ALPHA) * lp
+            acc += lp * lp
+        self.gate_hp_x, self.gate_hp_y, self.gate_lp_y = px, hp, lp
+        rms_gate = math.sqrt(acc / block.size)
+        target = 1.0 if rms_gate > GATE_THRESHOLD else 0.0
         rate = GATE_ATTACK if target > self.gate else GATE_RELEASE
         self.gate += (target - self.gate) * rate
         out = out * self.gate

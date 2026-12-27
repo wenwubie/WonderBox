@@ -4,6 +4,8 @@
   - 录音必须显式 plughw（/etc/asound.conf 的 default 是 dmix 播放，不支持 capture）
   - 播放走 default（dmix），可与启动器常驻的静音播放流共享，避免 device busy
   - 内部 DSP 固定 16 kHz 单声道，48 kHz <-> 16 kHz 用 3:1 多相 FIR 抽取/插值
+  - 实测 voiceHAT 麦克风拾音电平很低且带直流偏置：取有效声道、~80 Hz 高通去直流，
+    再乘 VOICE_INPUT_GAIN（默认 32）才能越过 DSP 噪声门（详见 README 第 8 节）
 
 电脑模拟环境没有 I2S 声卡，默认用 PygameSpeakerStream：把一段项目自带的
 真实中文朗读（assets/demo_voice.ogg）当"虚拟麦克风"**循环读出**喂给 DSP，
@@ -13,6 +15,7 @@
 采集。装了 sounddevice 且设 VOICE_USE_MIC=1 时可改用真实麦克风；音源缺失
 时才回退正弦伪语音；连 pygame 音频都不可用时降级到 DemoStream（只驱动 UI）。
 """
+import math
 import os
 import select
 import subprocess
@@ -34,6 +37,10 @@ CAPTURE_BYTES = BLOCK_HW * HW_CHANNELS * 4   # S32_LE 双声道
 CAPTURE_DEVICE = os.environ.get("VOICE_CAPTURE_DEVICE", "plughw:sndrpigooglevoi,0")
 PLAYBACK_DEVICE = os.environ.get("VOICE_PLAYBACK_DEVICE", "default")
 LOW_LATENCY = os.environ.get("VOICE_LOW_LATENCY", "") == "1"
+# Google voiceHAT 的 ICS-43434 实测拾音电平很低（满幅喇叭自环仅约 -61 dBFS），
+# 必须做输入增益才能越过 DSP 噪声门；可用 VOICE_INPUT_GAIN 现场微调。
+INPUT_GAIN = float(os.environ.get("VOICE_INPUT_GAIN", "32"))
+_HP_ALPHA = math.exp(-2.0 * math.pi * 80.0 / RATE)   # ~80 Hz 一阶高通去直流
 
 _FIR_TAPS = 31
 _MID = _FIR_TAPS // 2
@@ -119,9 +126,14 @@ class AlsaPipeStream(AudioStream):
         self.play = None
         self.down_state = _make_fir()
         self.up_state = _make_fir()
+        self.hp_x = np.zeros(HOP, dtype=np.float32)
+        self.hp_y = np.zeros(HOP, dtype=np.float32)
         self.cap_buffer = bytearray()
+        self._anchor = 0.0
+        self._produced = 0
         self._error = ""
         self.note = "I2S 麦克风 → 喇叭"
+        self.MAX_BLOCKS_PER_FRAME = 24   # 96 ms 追平上限，防止卡顿时长时间阻塞 UI
 
     def start(self):
         rec_cmd = ["arecord", "-D", self.capture_device, "-f", "S32_LE",
@@ -140,7 +152,21 @@ class AlsaPipeStream(AudioStream):
         except (OSError, ValueError) as exc:
             self.stop()
             raise StreamError("无法启动 arecord/aplay：%s" % exc) from exc
+        self._anchor = time.monotonic()
+        self._produced = 0
         return self
+
+    def blocks_needed(self):
+        """按墙钟追平 16 kHz 实时速率。
+
+        主循环限定 30 fps（约 33 ms/帧），而每块只有 4 ms；若沿用默认
+        BLOCKS_PER_FRAME=2，则每帧只采/放 8 ms，实际只有约 1/4 实时速度，
+        声音会变成断续慢放甚至听不见。这里按经过的墙钟给出本帧应处理块数。
+        """
+        elapsed = time.monotonic() - self._anchor
+        target = elapsed * RATE / float(HOP)
+        need = int(target + 2 - self._produced)
+        return max(1, min(need, self.MAX_BLOCKS_PER_FRAME))
 
     def ready(self):
         if len(self.cap_buffer) >= CAPTURE_BYTES:
@@ -156,6 +182,7 @@ class AlsaPipeStream(AudioStream):
     def read(self):
         if self.rec is None or self.rec.poll() is not None:
             raise StreamError("录音进程已退出（检查 VOICE_CAPTURE_DEVICE 与 arecord -l）")
+        self._produced += 1
         # 管道是流式的，一次 read 可能不足一整块；累积到 CAPTURE_BYTES 再解码
         while len(self.cap_buffer) < CAPTURE_BYTES:
             chunk = os.read(self.rec.stdout.fileno(), CAPTURE_BYTES - len(self.cap_buffer))
@@ -165,10 +192,19 @@ class AlsaPipeStream(AudioStream):
         data = bytes(self.cap_buffer[:CAPTURE_BYTES])
         del self.cap_buffer[:CAPTURE_BYTES]
         raw = np.frombuffer(data, dtype="<i4").reshape(-1, HW_CHANNELS)
-        # ICS-43434 的 24 bit 数据在 32 bit 容器里左对齐
-        mono = raw.astype(np.float32).mean(axis=1) / float(1 << 31)
+        # ICS-43434 的 24 bit 数据在 32 bit 容器里左对齐；实测只有一路接了
+        # 麦克风、另一路恒为 0，直接 mean() 会把有效信号减半（损失 6 dB）。
+        scale = 1.0 / float(1 << 31)
+        mono = raw[:, 0].astype(np.float32) * scale
+        if HW_CHANNELS > 1 and np.any(raw[:, 1] != 0):
+            mono = (mono + raw[:, 1].astype(np.float32) * scale) * 0.5
         out, self.down_state = downsample(mono, self.down_state)
-        return out
+        # 一阶高通去直流（~80 Hz @16 kHz）：麦克风直流偏置约 0.0019，
+        # 不去掉会被输入增益放大，抬高底噪并可能误开噪声门。
+        hp = _HP_ALPHA * (self.hp_y + out - self.hp_x)
+        self.hp_x = out
+        self.hp_y = hp
+        return (hp * INPUT_GAIN).astype(np.float32)
 
     def write(self, block):
         if self.play is None or self.play.poll() is not None:
@@ -193,7 +229,8 @@ class AlsaPipeStream(AudioStream):
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 try:
                     proc.kill()
-                except OSError:
+                    proc.wait(timeout=0.5)
+                except (OSError, subprocess.TimeoutExpired):
                     pass
         self.rec = self.play = None
 

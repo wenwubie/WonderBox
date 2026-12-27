@@ -98,6 +98,7 @@ Pi Zero 2 W 单核约为桌面 x86 的 1/6 ~ 1/10，且 ARM 上 numpy FFT 略慢
   - 想用**真实麦克风**变声：`pip install sounddevice` 后设 `VOICE_USE_MIC=1`，改用 `SoundDeviceStream`（未装时明确报错）。电脑麦克风与扬声器同机，建议戴耳机，避免啸叫。
   - 音源文件缺失/解码失败才回退到内置正弦伪语音（仅保证链路可用，非人声）；连 pygame 音频都不可用时降级到 `DemoStream`（只驱动界面/电平条，不发声）。
   - 模拟环境是示例人声演示，无端到端延时/啸叫问题；延时与啸叫只针对真机全双工链路（见第 4、5 节）。
+  - **真机麦克风增益与实时速率**（实机排障结论）：Google voiceHAT 的 ICS-43434 拾音电平很低（喇叭 0.8 满幅播放 1 kHz，麦克风自环仅约 -61 dBFS），I2S 双声道中只有一路接麦克风、另一路恒为 0，且带约 0.0019 直流偏置。`AlsaPipeStream.read()` 因此取有效声道（不再 `mean()` 损失 6 dB）、~80 Hz 一阶高通去直流，再乘 `VOICE_INPUT_GAIN`（默认 32，约 +30 dB，可用环境变量覆盖）；DSP 噪声门改为只看 120~3600 Hz 语音带 RMS、门限 `0.003`，轻声说话也能过门而不被低频漂移误触发。另：主循环限 30 fps（约 33 ms/帧），而每块仅 4 ms，早期固定每帧 2 块导致采/放只有约 1/4 实时速度、声音断续近乎无声；`AlsaPipeStream.blocks_needed()` 现按墙钟给出本帧块数，实测供给/实时 0.97~1.00、安静时门几乎不开、喇叭自环时门全开且输出明显。若现场声音偏小或偏大，可在启动前设 `VOICE_INPUT_GAIN=48` / `=16` 微调（systemd 服务用 `sudo systemctl edit wonderbox.service` 加 Environment 行）。
 - 自检（不依赖音频硬件，验证 DSP 与延迟）：
   ```bash
   python "Voice Changer/voice_changer.py" --self-test
